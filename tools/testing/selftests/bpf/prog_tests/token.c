@@ -34,6 +34,11 @@ static inline int sys_mount(const char *dev_name, const char *dir_name,
 	return syscall(__NR_mount, dev_name, dir_name, type, flags, data);
 }
 
+static inline int sys_umount(const char *path, int flags)
+{
+	return syscall(__NR_umount2, path, flags);
+}
+
 static inline int sys_fsopen(const char *fsname, unsigned flags)
 {
 	return syscall(__NR_fsopen, fsname, flags);
@@ -1140,6 +1145,51 @@ cleanup:
 	return err;
 }
 
+static bool mountinfo_has(const char *dir, const char *opts)
+{
+	char line[1024];
+	bool found = false;
+	FILE *f;
+
+	f = fopen("/proc/self/mountinfo", "r");
+	if (!ASSERT_OK_PTR(f, "open_mountinfo"))
+		return false;
+
+	while (!found && fgets(line, sizeof(line), f))
+		found = strstr(line, dir) && strstr(line, opts);
+
+	fclose(f);
+	return found;
+}
+
+/* BPF_COMMON_ATTRS is in enum bpf_cmd, but is a flag and not a command */
+static void subtest_delegate_opts(void)
+{
+	const char *opts = "delegate_cmds=obj_pin:btf_load";
+	char dir[] = "/tmp/bpffs-delegate-XXXXXX";
+	int err;
+
+	if (!ASSERT_OK_PTR(mkdtemp(dir), "mkdtemp"))
+		return;
+
+	err = sys_mount(NULL, dir, "bpf", 0, "delegate_cmds=common_attrs");
+	if (err)
+		err = -errno;
+	else
+		sys_umount(dir, 0);
+	ASSERT_EQ(err, -EINVAL, "mount_common_attrs");
+
+	err = sys_mount(NULL, dir, "bpf", 0, opts);
+	if (!ASSERT_OK(err, "mount_cmds"))
+		goto cleanup;
+
+	ASSERT_TRUE(mountinfo_has(dir, opts), "show_cmds");
+	sys_umount(dir, 0);
+
+cleanup:
+	rmdir(dir);
+}
+
 void serial_test_token(void)
 {
 	if (test__start_subtest("map_token")) {
@@ -1252,6 +1302,8 @@ void serial_test_token(void)
 
 		subtest_userns(&opts, userns_bpf_token_info);
 	}
+	if (test__start_subtest("delegate_opts"))
+		subtest_delegate_opts();
 	if (test__start_subtest("obj_priv_prog_kallsyms")) {
 		char perf_paranoid_orig[32] = {};
 		char kptr_restrict_orig[32] = {};
