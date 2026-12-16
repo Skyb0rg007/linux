@@ -699,6 +699,16 @@ static int find_bpffs_btf_enums(struct bpffs_btf_enums *info)
 	return 0;
 }
 
+/*
+ * The delegation masks have a bit for each command, map, program and attach
+ * type. Their enums can also have constants that are none of these, such as
+ * the flag BPF_COMMON_ATTRS.
+ */
+static bool btf_enum_is_delegate_bit(const struct btf_enum *e)
+{
+	return e->val >= 0 && e->val < BITS_PER_TYPE(u64);
+}
+
 static bool find_btf_enum_const(const struct btf *btf, const struct btf_type *enum_t,
 				const char *prefix, const char *str, int *value)
 {
@@ -713,6 +723,8 @@ static bool find_btf_enum_const(const struct btf *btf, const struct btf_type *en
 
 	for (i = 0, n = btf_vlen(enum_t); i < n; i++) {
 		e = &btf_enum(enum_t)[i];
+		if (!btf_enum_is_delegate_bit(e))
+			continue;
 
 		name = btf_name_by_offset(btf, e->name_off);
 		if (!name || strncasecmp(name, prefix, pfx_len) != 0)
@@ -755,6 +767,9 @@ static void seq_print_delegate_opts(struct seq_file *m,
 	if (btf && enum_t) {
 		for (i = 0, n = btf_vlen(enum_t); i < n; i++) {
 			e = &btf_enum(enum_t)[i];
+			if (!btf_enum_is_delegate_bit(e))
+				continue;
+
 			name = btf_name_by_offset(btf, e->name_off);
 			if (!name || strncasecmp(name, prefix, pfx_len) != 0)
 				continue;
